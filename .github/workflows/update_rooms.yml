@@ -35,5 +35,6 @@ jobs:
           git add docs/schedule_data.json docs/latest_rooms.xlsx docs/latest_rooms.sha256
           if ! git diff --staged --quiet; then
             git commit -m "Update rooms schedule manually"
+            git pull --rebase origin main
             git push
           fi
