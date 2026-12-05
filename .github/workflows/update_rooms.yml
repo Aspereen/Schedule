@@ -1,0 +1,39 @@
+name: Update Schedule Rooms (Manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-rooms:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install openpyxl
+        run: pip install openpyxl
+
+      - name: Build schedule_data.json
+        env:
+          GOOGLE_SHEET_ID: ${{ vars.GOOGLE_SHEET_ID || '1KwfCj-wK-r6KPTRkVNmut335dRyEPHkJ' }}
+          SCHEDULE_FILE: "Расписание занятий.xlsx"
+          TIMEZONE: "Europe/Moscow"
+        run: python build_schedule.py
+
+      - name: Commit updated data if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/schedule_data.json docs/latest_rooms.xlsx docs/latest_rooms.sha256
+          if ! git diff --staged --quiet; then
+            git commit -m "Update rooms schedule manually"
+            git push
+          fi
