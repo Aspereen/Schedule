@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Расписание и аудитории</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --warn: #fbbf24; --border: #334155; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 16px; }
+    .wrap { max-width: 640px; margin: 0 auto; }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    .meta { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    button { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; font-size: 14px; cursor: pointer; }
+    button.active { background: var(--accent); color: #0f172a; border-color: var(--accent); font-weight: 600; }
+    .copy-btn { margin-left: auto; background: #0284c7; border-color: #0284c7; font-weight: 600; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+    .top { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+    .subj { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+    .bot { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; }
+    .room { font-weight: 700; color: var(--accent); }
+    .room.missing { color: var(--warn); }
+    .empty { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; text-align: center; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Расписание и аудитории</h1>
+    <div class="meta" id="meta">Загрузка...</div>
+
+    <div class="bar" id="weekBar">
+      <button data-week="auto" class="active">Авто-неделя</button>
+      <button data-week="ПОД">ПОД</button>
+      <button data-week="НАД">НАД</button>
+      <button class="copy-btn" id="copyBtn">Копировать</button>
+    </div>
+
+    <div class="bar" id="dayBar">
+      <button data-day="ПН">ПН</button>
+      <button data-day="ВТ">ВТ</button>
+      <button data-day="СР">СР</button>
+      <button data-day="ЧТ">ЧТ</button>
+      <button data-day="ПТ">ПТ</button>
+    </div>
+
+    
+    <div class="bar" id="adminBar" style="align-items: center;">
+      <button id="refreshBtn">Обновить сейчас</button>
+      <button id="tokenToggleBtn" style="font-size: 12px; color: var(--muted);">Настроить токен админа</button>
+      <span id="refreshStatus" style="font-size: 12px; color: var(--muted);"></span>
+    </div>
+    <div id="tokenBox" style="display: none; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 14px;">
+      <div style="font-size: 12px; color: var(--muted); margin-bottom: 6px;">
+        Чтобы кнопка «Обновить сейчас» запускала обновление на GitHub (только у тебя в браузере):
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+        <input id="ghOwner" placeholder="Владелец (owner)" style="flex: 1; min-width: 120px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text);" />
+        <input id="ghRepo" placeholder="Репозиторий (repo)" style="flex: 1; min-width: 120px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text);" />
+        <input id="ghToken" type="password" placeholder="GitHub PAT (actions:write)" style="flex: 2; min-width: 160px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text);" />
+        <button id="saveTokenBtn">Сохранить</button>
+      </div>
+    </div>
+
+    <div id="list"></div>
+  </div>
+
+  <script>
+    const DAYS = ["ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"];
+    let data = null;
+    let weekMode = "auto";
+    let selectedDay = DAYS[Math.min(new Date().getDay() - 1, 4)];
+    if (selectedDay === undefined || new Date().getDay() === 0 || new Date().getDay() === 6) selectedDay = "ПН";
+
+    function getIsoWeek(d) {
+      const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+      const dayNum = date.getUTCDay() || 7;
+      date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+      const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+      return Math.ceil((((date - yearStart) / 86400000) + 1) / 7);
+    }
+
+    function activeWeek() {
+      if (weekMode !== "auto") return weekMode;
+      return getIsoWeek(new Date()) % 2 === 0 ? "ПОД" : "НАД";
+    }
+
+    function render() {
+      if (!data) return;
+      const w = activeWeek();
+      document.getElementById("meta").textContent = `Обновлено: ${data.updated_at} • Неделя: ${w}`;
+      const lessons = (data.weeks[w] && data.weeks[w][selectedDay]) || [];
+      const list = document.getElementById("list");
+      if (!lessons.length) {
+        list.innerHTML = '<div class="empty">В этот день пар нет</div>';
+        return;
+      }
+      list.innerHTML = lessons.map(l => `
+        <div class="card">
+          <div class="top"><span>${l.pair_num}</span><span>${l.time}</span></div>
+          <div class="subj">${l.lesson_type ? `[${l.lesson_type}] ` : ""}${l.subject}</div>
+          <div class="bot">
+            <span>${l.teacher}</span>
+            <span class="room ${l.found ? "" : "missing"}">${l.found ? "Ауд.: " + l.room : "Ауд.: не указана"}</span>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    document.querySelectorAll("#weekBar button[data-week]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#weekBar button[data-week]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        weekMode = btn.dataset.week;
+        render();
+      });
+    });
+
+    document.querySelectorAll("#dayBar button").forEach(btn => {
+      if (btn.dataset.day === selectedDay) btn.classList.add("active");
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#dayBar button").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        selectedDay = btn.dataset.day;
+        render();
+      });
+    });
+
+    document.getElementById("copyBtn").addEventListener("click", () => {
+      if (!data) return;
+      const w = activeWeek();
+      const lessons = (data.weeks[w] && data.weeks[w][selectedDay]) || [];
+      const text = lessons.map(l => `${l.pair_num} (${l.time}) — ${l.subject} (${l.teacher}) — ${l.found ? "ауд. " + l.room : "ауд. не указана"}`).join("\n");
+      navigator.clipboard.writeText(text || "Пар нет");
+      const btn = document.getElementById("copyBtn");
+      btn.textContent = "Скопировано!";
+      setTimeout(() => btn.textContent = "Копировать", 1500);
+    });
+
+    
+    const STORAGE_KEY = "rooms_admin_gh_cfg";
+    function loadCfg() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { return {}; }
+    }
+    const cfg = loadCfg();
+    const hostParts = location.hostname.endsWith(".github.io") ? location.hostname.replace(".github.io", "") : "";
+    const pathParts = location.pathname.split("/").filter(Boolean);
+    document.getElementById("ghOwner").value = cfg.owner || hostParts || "";
+    document.getElementById("ghRepo").value = cfg.repo || (pathParts[0] || "");
+    document.getElementById("ghToken").value = cfg.token || "";
+
+    document.getElementById("tokenToggleBtn").addEventListener("click", () => {
+      const box = document.getElementById("tokenBox");
+      box.style.display = box.style.display === "none" ? "block" : "none";
+    });
+
+    document.getElementById("saveTokenBtn").addEventListener("click", () => {
+      const nextCfg = {
+        owner: document.getElementById("ghOwner").value.trim(),
+        repo: document.getElementById("ghRepo").value.trim(),
+        token: document.getElementById("ghToken").value.trim(),
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextCfg));
+      document.getElementById("refreshStatus").textContent = "Настройки сохранены локально.";
+      document.getElementById("tokenBox").style.display = "none";
+    });
+
+    async function loadScheduleJson() {
+      const r = await fetch("./schedule_data.json?t=" + Date.now());
+      data = await r.json();
+      render();
+    }
+
+    document.getElementById("refreshBtn").addEventListener("click", async () => {
+      const cur = loadCfg();
+      const st = document.getElementById("refreshStatus");
+      if (cur.owner && cur.repo && cur.token) {
+        st.textContent = "Запускаю обновление на GitHub...";
+        try {
+          const resp = await fetch(
+            `https://api.github.com/repos/${cur.owner}/${cur.repo}/actions/workflows/update_rooms.yml/dispatches`,
+            {
+              method: "POST",
+              headers: {
+                "Authorization": `Bearer ${cur.token}`,
+                "Accept": "application/vnd.github+json",
+              },
+              body: JSON.stringify({ ref: "main" }),
+            }
+          );
+          if (resp.status === 204) {
+            st.textContent = "Обновление запущено! Данные появятся через ~20–40 сек.";
+            setTimeout(() => loadScheduleJson().catch(() => {}), 25000);
+          } else {
+            st.textContent = `Ошибка запуска (${resp.status}). Проверь токен/репо.`;
+            await loadScheduleJson();
+          }
+        } catch (e) {
+          st.textContent = "Не удалось вызвать GitHub API, перечитал локальный кэш.";
+          await loadScheduleJson();
+        }
+      } else {
+        st.textContent = "Перечитал текущие данные.";
+        await loadScheduleJson();
+      }
+    });
+
+    loadScheduleJson().catch(() => { document.getElementById("meta").textContent = "Не удалось загрузить schedule_data.json"; });
+  </script>
+</body>
+</html>
